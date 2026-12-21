@@ -141,9 +141,6 @@ model Expense {
   createdAt            DateTime          @default(now()) @map("created_at")
   updatedAt            DateTime          @updatedAt @map("updated_at")
   deletedAt            DateTime?         @map("deleted_at")
-  autoDetectedCategory Boolean           @default(false) @map("auto_detected_category")
-  categoryConfidence   Float?            @map("category_confidence")
-  categorySource       String?           @map("category_source")
   category             Category?         @relation(fields: [categoryId], references: [id])
   recurringPattern     RecurringPattern? @relation(fields: [recurringPatternId], references: [id])
   user                 User              @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -298,6 +295,7 @@ model LoanAdjustment {
   notes          String?
   paymentMethod  String?   @map("payment_method") // For payment type adjustments
   paymentDate    DateTime? @map("payment_date") @db.Date // For payment type adjustments
+  idempotencyKey String?   @unique @map("idempotency_key")
   createdBy      String    @map("created_by")
   createdAt      DateTime  @default(now()) @map("created_at")
 

@@ -110,7 +110,7 @@ export class GroupExpenseService {
           amount: createExpenseDto.amount,
           currency: createExpenseDto.currency || 'INR',
           description: createExpenseDto.description,
-          expenseDate: createExpenseDto.expenseDate || new Date(),
+          expenseDate: createExpenseDto.expenseDate ? new Date(createExpenseDto.expenseDate) : new Date(),
           notes: createExpenseDto.notes,
           categoryId: createExpenseDto.categoryId,
           splitType: createExpenseDto.splitType,
@@ -142,9 +142,6 @@ export class GroupExpenseService {
             userId: resolvedP?.userId || null,
             amountOwed: split.amountOwed,
             percentage: split.percentage,
-            calculatedAmount: split.calculatedAmount,
-            adjustmentAmount: split.adjustmentAmount,
-            isRoundingAdjustment: split.isRoundingAdjustment,
           };
         }),
       });
@@ -219,15 +216,7 @@ export class GroupExpenseService {
         throw new BadRequestException('Cannot edit a fully settled expense');
       }
 
-      // Cannot edit if partial payments made
-      const hasPartialPayments = expense.splits.some(
-        (s) => Number(s.amountPaid) > 0,
-      );
-      if (hasPartialPayments) {
-        throw new BadRequestException(
-          'Cannot edit expense with partial payments. Please settle or cancel payments first.',
-        );
-      }
+
 
       // If amount or split type changed, recalculate splits
       if (updateDto.amount || updateDto.splitType || updateDto.participants) {
@@ -247,6 +236,10 @@ export class GroupExpenseService {
               userId: s.userId as string,
               amount: Number(s.amountOwed),
             }));
+
+        const oldSplitsMap = new Map(
+          expense.splits.map((s) => [s.userId, s])
+        );
 
         const newSplits = splitService.calculateSplits(
           Number(newAmount),
@@ -271,7 +264,7 @@ export class GroupExpenseService {
               description: updateDto.description,
               notes: updateDto.notes,
               categoryId: updateDto.categoryId,
-              expenseDate: updateDto.expenseDate,
+              expenseDate: updateDto.expenseDate ? new Date(updateDto.expenseDate) : undefined,
             },
             include: {
               splits: true,
@@ -285,17 +278,22 @@ export class GroupExpenseService {
             },
           });
 
-          // Create new splits
+          // Create new splits while preserving payment history
           await tx.groupExpenseSplit.createMany({
-            data: newSplits.map((split) => ({
-              groupExpenseId: expenseId,
-              userId: split.userId,
-              amountOwed: split.amountOwed,
-              percentage: split.percentage,
-              calculatedAmount: split.calculatedAmount,
-              adjustmentAmount: split.adjustmentAmount,
-              isRoundingAdjustment: split.isRoundingAdjustment,
-            })),
+            data: newSplits.map((split) => {
+              const oldSplit = oldSplitsMap.get(split.userId);
+              const amountPaid = oldSplit ? Number(oldSplit.amountPaid) : 0;
+              const isPaid = amountPaid > 0 && amountPaid >= split.amountOwed;
+              return {
+                groupExpenseId: expenseId,
+                userId: split.userId,
+                amountOwed: split.amountOwed,
+                percentage: split.percentage,
+                amountPaid: amountPaid,
+                isPaid: isPaid,
+                paidAt: isPaid && oldSplit && !oldSplit.isPaid ? new Date() : (oldSplit?.paidAt || null),
+              };
+            }),
           });
 
           return updated;
@@ -309,7 +307,7 @@ export class GroupExpenseService {
           description: updateDto.description,
           notes: updateDto.notes,
           categoryId: updateDto.categoryId,
-          expenseDate: updateDto.expenseDate,
+          expenseDate: updateDto.expenseDate ? new Date(updateDto.expenseDate) : undefined,
         },
         include: {
           splits: true,
@@ -393,32 +391,43 @@ export class GroupExpenseService {
       throw new BadRequestException('User is not part of this expense');
     }
 
-    // Update the split payment
-    const updatedSplit = await this.prisma.groupExpenseSplit.update({
-      where: { id: userSplit.id },
-      data: {
-        amountPaid: settleDto.amount,
-        isPaid:
-          settleDto.markAsFullyPaid ||
-          Number(userSplit.amountOwed) <= settleDto.amount,
-        paidAt: new Date(),
-      },
-    });
+    // Transaction to prevent race conditions during settlement check
+    const updatedSplit = await this.prisma.$transaction(async (tx) => {
+      // 1. Acquire row-level write lock on the parent expense
+      await tx.$executeRawUnsafe(
+        'SELECT id FROM group_expenses WHERE id = $1 FOR UPDATE',
+        expenseId,
+      );
 
-    // Check if all splits are paid
-    const allSplits = await this.prisma.groupExpenseSplit.findMany({
-      where: { groupExpenseId: expenseId },
-    });
-
-    const allPaid = allSplits.every((s) => s.isPaid);
-
-    // Update expense settlement status
-    if (allPaid) {
-      await this.prisma.groupExpense.update({
-        where: { id: expenseId },
-        data: { isSettled: true },
+      // 2. Update the split payment
+      const split = await tx.groupExpenseSplit.update({
+        where: { id: userSplit.id },
+        data: {
+          amountPaid: settleDto.amount,
+          isPaid:
+            settleDto.markAsFullyPaid ||
+            Number(userSplit.amountOwed) <= settleDto.amount,
+          paidAt: new Date(),
+        },
       });
-    }
+
+      // 3. Check if all splits are paid (now race-free due to the lock)
+      const allSplits = await tx.groupExpenseSplit.findMany({
+        where: { groupExpenseId: expenseId },
+      });
+
+      const allPaid = allSplits.every((s) => s.isPaid);
+
+      // 4. Update expense settlement status
+      if (allPaid) {
+        await tx.groupExpense.update({
+          where: { id: expenseId },
+          data: { isSettled: true },
+        });
+      }
+
+      return split;
+    });
 
     // Invalidate caches
     this.cacheService.invalidateGroupCaches(groupId);

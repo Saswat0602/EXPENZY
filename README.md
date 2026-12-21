@@ -384,25 +384,6 @@ Contributions are welcome! Please follow these steps:
 4. Push to the branch (`git push origin feature/AmazingFeature`)
 5. Open a Pull Request
 
-## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 👥 Authors
-
-- **EXPENZY Team** - *Initial work*
-
-## 🙏 Acknowledgments
-
-- [Next.js](https://nextjs.org/) for the amazing React framework
-- [NestJS](https://nestjs.com/) for the robust backend framework
-- [Shadcn UI](https://ui.shadcn.com/) for beautiful UI components
-- [Prisma](https://www.prisma.io/) for the excellent ORM
-
-## 📞 Support
-
-For support, email support@expenzy.com or open an issue in the repository.
-
----
 
 **Made with ❤️ by the EXPENZY Team**

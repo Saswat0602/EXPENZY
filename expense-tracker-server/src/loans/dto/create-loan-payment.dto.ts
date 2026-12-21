@@ -4,10 +4,12 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsPositive,
 } from 'class-validator';
 
 export class CreateLoanPaymentDto {
   @IsDecimal()
+  @IsPositive()
   @IsNotEmpty()
   amount: number;
 
@@ -22,6 +24,10 @@ export class CreateLoanPaymentDto {
   @IsString()
   @IsOptional()
   paymentMethod?: string;
+
+  @IsString()
+  @IsOptional()
+  idempotencyKey?: string;
 
   @IsString()
   @IsOptional()
